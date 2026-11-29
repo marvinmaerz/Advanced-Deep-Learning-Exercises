@@ -100,8 +100,8 @@ def run(args):
         ToPILImage(),
     ])
 
-    dataset = datasets.CIFAR10('/proj/aimi-adl/CIFAR10/', download=True, train=True, transform=transform)
-    trainset, valset = torch.utils.data.random_split(dataset, [int(len(dataset) * 0.9), len(dataset) - int(len(dataset) * 0.9)])
+    dataset = datasets.CIFAR10('C:/dev/adl/ds-cifar10/', download=True, train=True, transform=transform)
+    trainset, valset = torch.utils.data.random_split(dataset, [int(len(dataset) * 0.9), len(dataset) - int(len(dataset) * 0.9)])  # train: 90%, val: 10%
     trainloader = DataLoader(trainset, batch_size=batch_size, shuffle=True)
     valloader = DataLoader(valset, batch_size=batch_size, shuffle=False)
 
