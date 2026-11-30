@@ -26,3 +26,17 @@ Keeping higher alpha early and midway (as in cosine) preserves image structure l
 
 
 2.4 - Classifier-Free Guidance for DDPMs
+Basic Idea: 
+- Class Embeddings, nn.Embedding(10, 128) -> for 10 CIFAR classes create embeddings of dim e.g. 128 (32 res*4 in code)
+- Joint Training, model leanrs conditional noise predictor and unconditional predictor; 
+    for every image in training batch, its class label is randomly replaced with null token (paper suggests 0.1 - 0.2 p_uncond)
+- Guided Sampling, at each reverse step run model twice. Once with target class 
+    and once with null token and extrapolate in direction that makes image more like class c
+    In code, setting w = 0 is unguided conditional sampling, larger w prduces sharper class disinct images (at cost of lower variety)
+-> During training, with p_uncond give null token and drop class embedding for a sample in batch, so models learns cond. and uncond. denoising
+-> During sampling, run denoise model twice on same noisy batch, once with class embeddings and once without
+
+Commands: 
+python ex02_main.py --cfg --p_uncond 0.1 --schedule cosine --batch_size 128 --lr 0.0002 --timesteps 200 --epochs 30 --save_model --run_name t24_cfg_cosine_t200_p01 --guidance_scales 0.0 0.5 1.0 2.0 4.0
+python ex02_main.py --cfg --p_uncond 0.2 --schedule cosine --batch_size 128 --lr 0.0002 --timesteps 200 --epochs 30 --save_model --run_name t24_cfg_cosine_t200_p02 --guidance_scales 0.0 0.5 1.0 2.0 4.0
+python ex02_main.py --eval_only --cfg --schedule cosine --batch_size 128 --lr 0.0002 --timesteps 200 --run_name t24_cfg_cosine_t200_p01 --guidance_scales 0.0 0.5 1.0 2.0 3.0 5.0

@@ -32,6 +32,9 @@ def parse_args():
     parser.add_argument('--schedule', type=str, default='linear', choices=['linear', 'cosine', 'sigmoid'])                                  # add scheduler type argument
     parser.add_argument('--eval_only', action='store_true', default=False, help='skip training and evaluate saved checkpoint on test set')  # add eval_only argument
     parser.add_argument('--ckpt_path', type=str, default=None, help='optional explicit path to .pt checkpoint for evaluation')              # add path to checkpoint
+    parser.add_argument('--cfg', action='store_true', default=False, help='enable classifier-free guidance')                                # add classifier-free guidance argument
+    parser.add_argument('--p_uncond', type=float, default=0.1, help='probability of dropping class label during training (default: 0.1)')   # add probability of dropping class labels
+    parser.add_argument('--guidance_scales', type=float, nargs='+', default=[0.0, 1.0, 2.0, 4.0], help='guidance weights w to sample with when --cfg is enabled') # add guidance scales argument
     return parser.parse_args()
 
 
@@ -45,11 +48,12 @@ def evaluate_and_save_test_results(model, testloader, diffusor, device, args, ck
     timestep_losses = {t_val: 0.0 for t_val in eval_timesteps}
     num_batches = 0
 
-    for images, _ in testloader:
-        images = images.to(device, non_blocking=(device == "cuda"))
+    for images, labels in testloader:
+        images = images.to(device)
+        y = labels.to(device) if args.cfg else None  # use labels if classifier-free guidance enabled
         for t_val in eval_timesteps:
             t = torch.full((len(images),), t_val, device=device, dtype=torch.long)
-            loss = diffusor.p_losses(model, images, t, loss_type="l2")
+            loss = diffusor.p_losses(model, images, t, loss_type="l2", y=y)
             timestep_losses[t_val] += loss.item()
         num_batches += 1
         if args.dry_run:
@@ -81,29 +85,29 @@ def evaluate_and_save_test_results(model, testloader, diffusor, device, args, ck
     return mean_loss
 
 @torch.no_grad()
-def sample_and_save_images(n_images, diffusor, model, device, store_path, reverse_transform):
+def sample_and_save_images(n_images, diffusor, model, device, store_path, reverse_transform, y=None, guidance_scale=0.0, n_row=4, suffix=""):
     # TODO: Implement - adapt code and method signature as needed
     model.eval()                                    # eval mode for inference
     os.makedirs(store_path, exist_ok=True)          # make sure target directory exists
 
     # run full reverse diffusion process; sample() returns list of images from T-1 to 0
-    imgs = diffusor.sample(model, image_size=diffusor.img_size, batch_size=n_images, channels=3)
+    imgs = diffusor.sample(model, image_size=diffusor.img_size, batch_size=n_images, channels=3, y=y, guidance_scale=guidance_scale)
     final_imgs = imgs[-1]                           # final denoised images at t = 0
     final_imgs = (final_imgs.clamp(-1, 1) + 1) / 2  # scale from model numeric range [-1, 1] to [0, 1] for saving
 
     # save final images at t=0
-    save_image(final_imgs, os.path.join(store_path, "samples.png"), nrow=4)     # final_imgs shape (n_images, 3, 32, 32) arranges n_images into grdi with 4 images per row
+    save_image(final_imgs, os.path.join(store_path, f"samples{suffix}.png"), nrow=n_row)     # final_imgs shape (n_images, 3, 32, 32) arranges n_images into grdi with 4 images per row
 
     # save timestep progression grid for first sample (index 0) across 10 evenly spaced timesteps
     step_indices = np.linspace(0, len(imgs) - 1, num=10, dtype=int)
     progression_imgs = torch.stack([imgs[idx][0] for idx in step_indices])  # shape: (10, 3, H, W)
     progression_imgs = (progression_imgs.clamp(-1, 1) + 1) / 2              # convert tp range [0, 1]
-    save_image(progression_imgs, os.path.join(store_path, "progression.png"), nrow=10)
+    save_image(progression_imgs, os.path.join(store_path, f"progression{suffix}.png"), nrow=10)
 
     # GIF visualization: use reverse_transform (requires CPU) to build PIL frames for sample 0
     frames = [reverse_transform(step_img[0].cpu()) for step_img in imgs]
     frames[0].save(
-        os.path.join(store_path, "generation.gif"),
+        os.path.join(store_path, f"generation{suffix}.gif"),
         save_all=True,
         append_images=frames[1:],
         duration=50,  # 50 ms per frame
@@ -121,11 +125,12 @@ def test(model, testloader, diffusor, device, args):
     timestep_losses = {t_val: 0.0 for t_val in eval_timesteps}
     num_batches = 0
 
-    for images, _ in testloader:
+    for images, labels in testloader:
         images = images.to(device)                                                      # move to device (GPU)
         for t_val in eval_timesteps:           
             t = torch.full((len(images),), t_val, device=device, dtype=torch.long)      # create batch-sized tensor filled with the fixed timestep t_val
-            loss = diffusor.p_losses(model, images, t, loss_type="l2")                  # compute loss for this batch at timestep t_val
+            y = labels.to(device) if args.cfg else None                                 # use labels if classifier-free guidance enabled
+            loss = diffusor.p_losses(model, images, t, loss_type="l2", y=y)             # compute loss for this batch at timestep t_val
             timestep_losses[t_val] += loss.item()                                       # accumulate loss for this timestep
         num_batches += 1
 
@@ -153,11 +158,12 @@ def train(model, trainloader, optimizer, diffusor, epoch, device, args):
     for step, (images, labels) in enumerate(pbar):
 
         images = images.to(device)
+        y = labels.to(device) if args.cfg else None  # use labels only if classifier-free guidance is enabled
         optimizer.zero_grad()
 
         # Algorithm 1 line 3: sample t uniformly for every example in the batch
         t = torch.randint(0, timesteps, (len(images),), device=device).long()
-        loss = diffusor.p_losses(model, images, t, loss_type="l2")
+        loss = diffusor.p_losses(model, images, t, loss_type="l2", y=y)
 
         loss.backward()
         optimizer.step()
@@ -178,7 +184,8 @@ def run(args):
     batch_size = args.batch_size
     device = "cuda" if not args.no_cuda and torch.cuda.is_available() else "cpu"
 
-    model = Unet(dim=image_size, channels=channels, dim_mults=(1, 2, 4,)).to(device)
+    num_classes = 10 if args.cfg else None  # CIFAR-10 has 10 classes
+    model = Unet(dim=image_size, channels=channels, dim_mults=(1, 2, 4,), class_free_guidance=args.cfg, p_uncond=args.p_uncond, num_classes=num_classes).to(device)
     optimizer = AdamW(model.parameters(), lr=args.lr)
 
     # conditional beta schedule selection based on command-line argument
@@ -255,8 +262,24 @@ def run(args):
         model.load_state_dict(state_dict)
         ckpt_label = ckpt_to_load
 
-    n_images = 8
-    sample_and_save_images(n_images, diffusor, model, device, save_path, reverse_transform)
+    if args.cfg:
+        # 4 rows x 10 columns: each column corresponds to one CIFAR-10 class (0..9)
+        # 0:airplane, 1:automobile, 2:bird, 3:cat, 4:deer, 5:dog, 6:frog, 7:horse, 8:ship, 9:truck
+        samples_per_class = 4
+        # Create 40 labels: [0..9, 0..9, 0..9, 0..9]
+        class_labels = torch.arange(10, device=device).repeat(samples_per_class)
+        # Generate and save grid for each guidance weight w
+        for w in args.guidance_scales:
+            print(f"Sampling with CFG guidance scale w={w}...")
+            sample_and_save_images(
+                len(class_labels), diffusor, model, device, save_path, reverse_transform,
+                y=class_labels, guidance_scale=w, n_row=10, suffix=f"_w{w}"
+            )
+    else:
+        # Unconditional fallback: generate 8 random images in a 2x4 grid
+        n_images = 8
+        sample_and_save_images(n_images, diffusor, model, device, save_path, reverse_transform)
+
     evaluate_and_save_test_results(model, testloader, diffusor, device, args, ckpt_label, save_path)
 
 

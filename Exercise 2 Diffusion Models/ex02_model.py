@@ -210,7 +210,10 @@ class Unet(nn.Module):
         block_klass = partial(ResnetBlock, groups=resnet_block_groups)
 
         # time embeddings
-        time_dim = dim * 4    # 128 when image_size=32
+        time_dim = dim * 4          # 128 when image_size=32
+        self.class_free_guidance = class_free_guidance  # class-free guidance flag
+        self.p_uncond = default(p_uncond, 0.1)          # conditional dropout probability for class-free guidance (default: 0.1)
+        self.num_classes = num_classes                  # number of classes (e.g. 10 for CIFAR-10)
 
         self.time_mlp = nn.Sequential(
             SinusoidalPositionEmbeddings(dim),
@@ -220,7 +223,14 @@ class Unet(nn.Module):
         )
 
         # TODO: Implement a class embedder for the conditional part of the classifier-free guidance & define a default
-
+        if self.class_free_guidance:
+            assert num_classes is not None, "num_classes must be specified for class-free guidance"
+            classes_dim = dim * 4                                               # same as time embedding dimension
+            # trainable embedding for each class (CIFAR has 10 classes) ->  if image has class 0, we use the embedding for class 0 only
+            self.classes_emb = nn.Embedding(num_classes, classes_dim)           
+            self.null_classes_emb = nn.Parameter(torch.randn(classes_dim))      # trainable null token for unconditional case
+        else: 
+            classes_dim = None
 
         # layers
         self.downs = nn.ModuleList([])
@@ -231,23 +241,24 @@ class Unet(nn.Module):
         for ind, (dim_in, dim_out) in enumerate(in_out):
             is_last = ind >= (num_resolutions - 1)
 
+            # append one encoder stage (2 ResNet blocks + Attention + Downsample)
             self.downs.append(
                 nn.ModuleList(
                     [
-                        block_klass(dim_in, dim_in, time_emb_dim=time_dim),
-                        block_klass(dim_in, dim_in, time_emb_dim=time_dim),
-                        Residual(PreNorm(dim_in, LinearAttention(dim_in))),
+                        block_klass(dim_in, dim_in, time_emb_dim=time_dim, classes_emb_dim=classes_dim),        # first resnet block
+                        block_klass(dim_in, dim_in, time_emb_dim=time_dim, classes_emb_dim=classes_dim),        # second resnet block
+                        Residual(PreNorm(dim_in, LinearAttention(dim_in))),                                     # residual linear self-attention Norm
                         Downsample(dim_in, dim_out)
                         if not is_last
-                        else nn.Conv2d(dim_in, dim_out, 3, padding=1),
+                        else nn.Conv2d(dim_in, dim_out, 3, padding=1),                                          # keep spatial size and just project channels via 3x3 conv
                     ]
                 )
             )
 
         mid_dim = dims[-1]
-        self.mid_block1 = block_klass(mid_dim, mid_dim, time_emb_dim=time_dim)
+        self.mid_block1 = block_klass(mid_dim, mid_dim, time_emb_dim=time_dim, classes_emb_dim=classes_dim)
         self.mid_attn = Residual(PreNorm(mid_dim, Attention(mid_dim)))
-        self.mid_block2 = block_klass(mid_dim, mid_dim, time_emb_dim=time_dim)
+        self.mid_block2 = block_klass(mid_dim, mid_dim, time_emb_dim=time_dim, classes_emb_dim=classes_dim)
 
         for ind, (dim_in, dim_out) in enumerate(reversed(in_out)):
             is_last = ind == (len(in_out) - 1)
@@ -255,8 +266,8 @@ class Unet(nn.Module):
             self.ups.append(
                 nn.ModuleList(
                     [
-                        block_klass(dim_out + dim_in, dim_out, time_emb_dim=time_dim),
-                        block_klass(dim_out + dim_in, dim_out, time_emb_dim=time_dim),
+                        block_klass(dim_out + dim_in, dim_out, time_emb_dim=time_dim, classes_emb_dim=classes_dim),  # first resnet block
+                        block_klass(dim_out + dim_in, dim_out, time_emb_dim=time_dim, classes_emb_dim=classes_dim),  # second resnet block
                         Residual(PreNorm(dim_out, LinearAttention(dim_out))),
                         Upsample(dim_out, dim_in)
                         if not is_last
@@ -267,10 +278,10 @@ class Unet(nn.Module):
 
         self.out_dim = default(out_dim, channels)
 
-        self.final_res_block = block_klass(dim * 2, dim, time_emb_dim=time_dim)
+        self.final_res_block = block_klass(dim * 2, dim, time_emb_dim=time_dim, classes_emb_dim=classes_dim)
         self.final_conv = nn.Conv2d(dim, self.out_dim, 1)
 
-    def forward(self, x, time):
+    def forward(self, x, time, classes=None):
 
         x = self.init_conv(x)
         r = x.clone()
@@ -281,35 +292,46 @@ class Unet(nn.Module):
         #  - for each element in the batch, the class embedding is replaced with the null token with a certain probability during training
         #  - during testing, you need to have control over whether the conditioning is applied or not
         #  - analogously to the time embedding, the class embedding is provided in every ResNet block as additional conditioning
+        c = None # class embedding
+        if self.class_free_guidance:
+            batch_size = x.shape[0]
+            null_emb = self.null_classes_emb.unsqueeze(0).expand(batch_size, -1)        # expand null token to batch size
 
+            if classes is None:
+                c = null_emb                                                            # use null token for unconditional case
+            else:
+                c = self.classes_emb(classes)                                           # get class embeddings for provided classes
+                if self.training and self.p_uncond > 0.0:
+                   drop_mask = torch.rand(batch_size, device=x.device) < self.p_uncond  # randomly drop conditioning per batch item with probability p_uncond
+                   c = torch.where(drop_mask[:, None], null_emb, c)
 
         h = []
 
         for block1, block2, attn, downsample in self.downs:
-            x = block1(x, t)
+            x = block1(x, t, c)
             h.append(x)
 
-            x = block2(x, t)
+            x = block2(x, t, c)
             x = attn(x)
             h.append(x)
 
             x = downsample(x)
 
-        x = self.mid_block1(x, t)
+        x = self.mid_block1(x, t, c)
         x = self.mid_attn(x)
-        x = self.mid_block2(x, t)
+        x = self.mid_block2(x, t, c)
 
         for block1, block2, attn, upsample in self.ups:
             x = torch.cat((x, h.pop()), dim=1)
-            x = block1(x, t)
+            x = block1(x, t, c)
 
             x = torch.cat((x, h.pop()), dim=1)
-            x = block2(x, t)
+            x = block2(x, t, c)
             x = attn(x)
 
             x = upsample(x)
 
         x = torch.cat((x, r), dim=1)
 
-        x = self.final_res_block(x, t)
+        x = self.final_res_block(x, t, c)
         return self.final_conv(x)

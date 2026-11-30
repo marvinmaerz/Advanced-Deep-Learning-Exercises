@@ -97,7 +97,7 @@ class Diffusion:
         )
 
     @torch.no_grad()
-    def p_sample(self, model, x, t, t_index):
+    def p_sample(self, model, x, t, t_index, y=None, guidance_scale=0.0):
         # TODO (2.2): implement the reverse diffusion process of the model for (noisy) samples x and timesteps t. Note that x and t both have a batch dimension
 
         # extract() indexes each 1D schedule tensor by timestep t (shape: (batch_size,))
@@ -109,9 +109,18 @@ class Diffusion:
         coef1 = extract(self.posterior_mean_coef1, t, x.shape)
         coef2 = extract(self.posterior_mean_coef2, t, x.shape)
 
+        # 2.4 classifier free guidance
+        if y is not None and guidance_scale > 0.0:
+            eps_cond = model(x, t, y)          # conditional prediction
+            eps_uncond = model(x, t)           # unconditional prediction
+            predicted_noise = (1.0 + guidance_scale) * eps_cond - guidance_scale * eps_uncond # combination, exercise eq. (11) -> determines the 
+        else:
+            predicted_noise = model(x, t, classes=y)
+
         # model(x, t) predicts the noise epsilon_theta(x_t, t) present in the noisy image x;
+        # predicted_noise = model(x, t) - from old task before 2.4
+
         # reconstruct x_0 (Ho et al. Eq. 15) and clamp to [-1, 1] to prevent blow-up when beta_t -> 0.999
-        predicted_noise = model(x, t)
         x_start = (x - sqrt_alphas_cumprod_minus_one_t * predicted_noise) / sqrt_alphas_cumprod_t
         x_start = x_start.clamp(-1.0, 1.0)
 
@@ -131,7 +140,12 @@ class Diffusion:
 
     # Algorithm 2 (including returning all images)
     @torch.no_grad()
-    def sample(self, model, image_size, batch_size=16, channels=3):
+    def sample(self, model, image_size, batch_size=16, channels=3, y=None, guidance_scale=0.0):
+        if y is not None: 
+            y = y.to(self.device).long()    # long tensor because embedding requires 64bit 
+            batch_size = y.shape[0]         # batch size is determined by the number of labels provided
+
+
         # TODO (2.2): Implement the full reverse diffusion loop from random noise to an image, iteratively ''reducing'' the noise in the generated image.
         # start from random noise
         img = torch.randn(
@@ -146,8 +160,8 @@ class Diffusion:
                     total=self.timesteps,
                     leave=False,
                 ):
-                    t = torch.full((batch_size,), i, device=self.device, dtype=torch.long)  # create a (batch_size,) tensor filled with the current timestep index i
-                    img = self.p_sample(model, img, t, i)                                   # perform one reverse diffusion step (x_t -> x_{t-1})
+                    t = torch.full((batch_size,), i, device=self.device, dtype=torch.long)    # create a (batch_size,) tensor filled with the current timestep index i
+                    img = self.p_sample(model, img, t, i, y=y, guidance_scale=guidance_scale) # perform one reverse diffusion step (x_t -> x_{t-1}),  2.4 add CFG y & guidance
                     imgs.append(img)                                                       
 
         # TODO (2.2): Return the generated images
@@ -165,17 +179,16 @@ class Diffusion:
 
         return sqrt_alphas_cumprod_t * x_zero + sqrt_one_minus_alphas_cumprod_t * noise   # sqrt(alpha_t) * x_0 + sqrt(1-alpha_t) * epsilon (noise)
 
-    def p_losses(self, denoise_model, x_zero, t, noise=None, loss_type="l1"):
+    def p_losses(self, denoise_model, x_zero, t, noise=None, loss_type="l1", y=None):
         # TODO (2.2): compute the input to the network using the forward diffusion process and predict the noise using the model; if noise is None, you will need to create a new noise vector, otherwise use the provided one.
         if noise is None:
             noise = torch.randn_like(x_zero)  # create new noise vector if none is provided
 
-        # create noisy sample x_t using forward diffusion process q(x_t | x_0)
+        # create noisy input sample x_t using forward diffusion process q(x_t | x_0) - fixed math
         x_noisy = self.q_sample(x_zero=x_zero, t=t, noise=noise)
 
         # predict added noise epsilon_theta(x_t, t) using denoising model
-        predicted_noise = denoise_model(x_noisy, t)             # predict noise added from t=0 to t
-
+        predicted_noise = denoise_model(x_noisy, t, classes=y)         # predict noise added from t=0 to t
         if loss_type == 'l1':
             # TODO (2.2): implement an L1 loss for this task
             loss = F.l1_loss(noise, predicted_noise)
