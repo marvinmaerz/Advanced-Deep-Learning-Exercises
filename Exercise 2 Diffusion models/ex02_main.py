@@ -38,11 +38,14 @@ def sample_and_save_images(n_images, diffusor, model, device, store_path):
 
 
 def test(model, testloader, diffusor, device, args):
+    # TODO (2.2): implement testing functionality, including generation of stored images.
     # TODO: Implement - adapt code and method signature as needed
-    pass
+    model.eval()
+
 
 
 def train(model, trainloader, optimizer, diffusor, epoch, device, args):
+    model.train()
     batch_size = args.batch_size
     timesteps = args.timesteps
 
@@ -53,7 +56,7 @@ def train(model, trainloader, optimizer, diffusor, epoch, device, args):
         optimizer.zero_grad()
 
         # Algorithm 1 line 3: sample t uniformly for every example in the batch
-        t = torch.randint(0, timesteps, (len(images),), device=device).long()
+        t = torch.randint(0, timesteps, (len(images),), device=device).long()  # len(images) = batch size
         loss = diffusor.p_losses(model, images, t, loss_type="l2")
 
         loss.backward()
@@ -65,11 +68,6 @@ def train(model, trainloader, optimizer, diffusor, epoch, device, args):
                 100. * step / len(trainloader), loss.item()))
         if args.dry_run:
             break
-
-
-def test(args):
-    # TODO (2.2): implement testing functionality, including generation of stored images.
-    pass
 
 
 def run(args):
@@ -106,7 +104,7 @@ def run(args):
     valloader = DataLoader(valset, batch_size=batch_size, shuffle=False)
 
     # Download and load the test data
-    testset = datasets.CIFAR10('/proj/aimi-adl/CIFAR10/', download=True, train=False, transform=transform)
+    testset = datasets.CIFAR10('/proj/aimi-adl/CIFAR10/', download=True, train=False, transform=transform)  # TODO: adapt path
     testloader = DataLoader(testset, batch_size=int(batch_size/2), shuffle=True)
 
     for epoch in range(epochs):
@@ -118,7 +116,7 @@ def run(args):
     save_path = "<path/to/my/images>"  # TODO: Adapt to your needs
     n_images = 8
     sample_and_save_images(n_images, diffusor, model, device, save_path)
-    torch.save(model.state_dict(), os.path.join("/proj/aimi-adl/models", args.run_name, f"ckpt.pt"))
+    torch.save(model.state_dict(), os.path.join("/proj/aimi-adl/models", args.run_name, f"ckpt.pt"))  # TODO: adapt path
 
 
 if __name__ == '__main__':

@@ -1,4 +1,4 @@
-from torch import nn
+from torch import nn, Tensor
 from inspect import isfunction
 from einops.layers.torch import Rearrange
 
@@ -46,7 +46,15 @@ def Downsample(dim, dim_out=None):
     )
 
 
-def extract(a, t, x_shape):
+def extract(a: Tensor, t: Tensor, x_shape):
+    """
+    Args:
+        a: shape [timesteps]
+        t: shape [B]
+        x_shape: shape of image to broadcast a to
+    Returns:
+        a's at timesteps t, shape [B,1,1,1]
+    """
     batch_size = t.shape[0]
-    out = a.gather(-1, t.cpu())
+    out = a.gather(-1, t.cpu())  # gather along timestep dimension, at indices t
     return out.reshape(batch_size, *((1,) * (len(x_shape) - 1))).to(t.device)
