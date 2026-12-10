@@ -12,22 +12,55 @@ def linear_beta_schedule(beta_start, beta_end, timesteps):
     return torch.linspace(beta_start, beta_end, timesteps)
 
 
-# TODO: Transform into task for students
 def cosine_beta_schedule(timesteps, s=0.008):
     """
     cosine schedule as proposed in https://arxiv.org/abs/2102.09672
+    Args:
+        timesteps: Number of diffusion steps T
+        s: Small offset preventing beta_t from being too small near t = 0
+    Returns:
+        Betas, shape [timesteps]
     """
-    # TODO (2.3): Implement cosine beta/variance schedule as discussed in the paper mentioned above
-    pass
+    # Task (2.3): Implement cosine beta/variance schedule as discussed in the paper mentioned above
+    t = torch.arange(timesteps + 1, dtype=torch.float64)
+    f_t = cosine_schedule_f(t, timesteps, s)
+    alphas_bar = f_t / f_t[0]
+    betas = 1 - alphas_bar[1:] / alphas_bar[:-1]
+    betas = torch.clamp(betas, max=0.999)  # per the paper
+    return betas.float()
 
 
-def sigmoid_beta_schedule(beta_start, beta_end, timesteps):
+def cosine_schedule_f(t: Tensor, T: int, s: float = 0.008) -> Tensor:
     """
-    sigmoidal beta schedule - following a sigmoid function
+    f(t) of Eq. 17 of https://arxiv.org/abs/2102.09672
+    Args:
+        t: Timesteps, shape [T+1]
+        T: Total number of timesteps
+        s: Small offset preventing beta_t from being too small near t = 0
+    Returns:
+        f(t), shape [T+1]
     """
-    # TODO (2.3): Implement a sigmoidal beta schedule. Note: identify suitable limits of where you want to sample the sigmoid function.
+    return torch.cos(((t / T + s) / (1 + s)) * torch.pi / 2) ** 2
+
+
+
+def sigmoid_beta_schedule(beta_start, beta_end, timesteps, s_limit=6.0):
+    """
+    sigmoidal beta schedule - following a sigmoid function.
+    Eq. 10 of the exercise sheet
+    Args:
+        beta_start: Lower bound for beta, approached at the start of the diffusion
+        beta_end: Upper bound for beta, approached at the end of the diffusion
+        timesteps: Number of diffusion steps T
+        s_limit: Controlling shape of sigmoid function
+    Returns:
+        Betas, shape [timesteps]
+    """
+    # Task (2.3): Implement a sigmoidal beta schedule. Note: identify suitable limits of where you want to sample the sigmoid function.
     # Note that it saturates fairly fast for values -x << 0 << +x
-    pass
+    t = torch.arange(1, timesteps + 1, dtype=torch.float32)
+    sigmoid_input = -s_limit + 2 * t / timesteps * s_limit
+    return beta_start + torch.sigmoid(sigmoid_input) * (beta_end - beta_start)
 
 
 class Diffusion:
