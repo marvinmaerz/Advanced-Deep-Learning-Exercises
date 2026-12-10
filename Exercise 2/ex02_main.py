@@ -138,8 +138,10 @@ def run(args):
     # forward (noising) process on a few real test images
     x0 = next(iter(testloader))[0][:4].to(device)
     plot_forward_process(diffusor, x0, save_path)
-    os.makedirs(os.path.join("/proj/aimi-adl/models", args.run_name), exist_ok=True)
-    torch.save(model.state_dict(), os.path.join("/proj/aimi-adl/models", args.run_name, f"ckpt.pt"))
+    # no write access to /proj/aimi-adl/models on the CIP machines -> store checkpoints locally
+    model_path = os.path.join("models", args.run_name)
+    os.makedirs(model_path, exist_ok=True)
+    torch.save(model.state_dict(), os.path.join(model_path, f"ckpt.pt"))
 
 reverse_transform = Compose([
     Lambda(lambda t: (t.clamp(-1, 1) + 1) / 2),
