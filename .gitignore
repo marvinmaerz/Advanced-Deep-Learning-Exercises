@@ -221,3 +221,7 @@ __marimo__/
 
 # PyCharm
 .idea
+
+# Exercise 2: training outputs (checkpoints, generated images)
+Exercise 2/models/
+Exercise 2/results/
