@@ -1,0 +1,39 @@
+2.2 - Diffusion Process: Forward and Backward
+python ex02_main.py --schedule linear --batch_size 128 --lr 0.0002 --timesteps 100 --epochs 30 --save_model --run_name t22_linear_t100_lr2e-4
+python ex02_main.py --schedule linear --batch_size 128 --lr 0.0005 --timesteps 200 --epochs 30 --save_model --run_name t22_linear_t200_lr5e-4
+-> test:
+python ex02_main.py --eval_only --schedule linear --batch_size 128 --lr 0.0002 --timesteps 100 --run_name t22_linear_t100_lr2e-4
+python ex02_main.py --eval_only --schedule linear --batch_size 128 --lr 0.0005 --timesteps 200 --run_name t22_linear_t200_lr5e-4
+
+2.3 - Alternative beta-Schedulers
+python ex02_main.py --schedule cosine --batch_size 128 --lr 0.0002 --timesteps 100 --epochs 30 --save_model --run_name t23_cosine_t100_lr2e-4
+python ex02_main.py --schedule cosine --batch_size 128 --lr 0.0002 --timesteps 200 --epochs 30 --save_model --run_name t23_cosine_t200_lr2e-4
+python ex02_main.py --schedule sigmoid --batch_size 128 --lr 0.0002 --timesteps 100 --epochs 30 --save_model --run_name t23_sigmoid_t100_lr2e-4
+-> test:
+python ex02_main.py --eval_only --schedule cosine --batch_size 128 --lr 0.0002 --timesteps 100 --run_name t23_cosine_t100_lr2e-4
+python ex02_main.py --eval_only --schedule cosine --batch_size 128 --lr 0.0002 --timesteps 200 --run_name t23_cosine_t200_lr2e-4
+python ex02_main.py --eval_only --schedule sigmoid --batch_size 128 --lr 0.0002 --timesteps 100 --run_name t23_sigmoid_t100_lr2e-4 
+
+plots: python ex02_plot_betas.py -> saved under plot/...
+Schedulers:
+- Beta Schedules (beta_t): Determines how much new Gaussian noise is added in a single forward step (x_{t-1} -> x_t). 
+Linear and sigmoid stay bounded within [beta_start, beta_end] <-> cosine rises sharply near the end because signal alpha_bar approaches zero at t -> T.
+- Alpha Schedules (alpha_t): Represents how much of existing signal is kept per step (higher alpha = less new noise added). 
+Keeping higher alpha early and midway (as in cosine) preserves image structure longer, supporting smoother denoising and better sample quality.
+
+
+2.4 - Classifier-Free Guidance for DDPMs
+Basic Idea: 
+- Class Embeddings, nn.Embedding(10, 128) -> for 10 CIFAR classes create embeddings of dim e.g. 128 (32 res*4 in code)
+- Joint Training, model leanrs conditional noise predictor and unconditional predictor; 
+    for every image in training batch, its class label is randomly replaced with null token (paper suggests 0.1 - 0.2 p_uncond)
+- Guided Sampling, at each reverse step run model twice. Once with target class 
+    and once with null token and extrapolate in direction that makes image more like class c
+    In code, setting w = 0 is unguided conditional sampling, larger w prduces sharper class disinct images (at cost of lower variety)
+-> During training, with p_uncond give null token and drop class embedding for a sample in batch, so models learns cond. and uncond. denoising
+-> During sampling, run denoise model twice on same noisy batch, once with class embeddings and once without
+
+Commands: 
+python ex02_main.py --cfg --p_uncond 0.1 --schedule cosine --batch_size 128 --lr 0.0002 --timesteps 200 --epochs 30 --save_model --run_name t24_cfg_cosine_t200_p01 --guidance_scales 0.0 0.5 1.0 2.0 4.0
+python ex02_main.py --cfg --p_uncond 0.2 --schedule cosine --batch_size 128 --lr 0.0002 --timesteps 200 --epochs 30 --save_model --run_name t24_cfg_cosine_t200_p02 --guidance_scales 0.0 0.5 1.0 2.0 4.0
+python ex02_main.py --eval_only --cfg --schedule cosine --batch_size 128 --lr 0.0002 --timesteps 200 --run_name t24_cfg_cosine_t200_p01 --guidance_scales 0.0 0.5 1.0 2.0 3.0 5.0
