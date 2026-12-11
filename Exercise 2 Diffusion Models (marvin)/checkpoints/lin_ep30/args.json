@@ -1,0 +1,22 @@
+{
+  "batch_size": 64,
+  "timesteps": 100,
+  "epochs": 30,
+  "lr": 0.0002,
+  "no_cuda": false,
+  "log_interval": 100,
+  "save_model": true,
+  "run_name": "lin_ep30",
+  "dry_run": false,
+  "cfg": false,
+  "p_uncond": 0.1,
+  "w": [
+    0.0,
+    1.0,
+    3.0
+  ],
+  "schedule": "linear",
+  "s_limit": 6.0,
+  "load_ckpt": null,
+  "sample_only": false
+}
