@@ -132,7 +132,7 @@ def sample_and_save_images(n_images, diffusor, model: nn.Module, device, store_p
     fig.tight_layout()
     file_name = "samples_uncond.png" if class_names is None else "samples_w" + "_".join(f"{w:g}" for w in ws) + ".png"
     file_path = Path(store_path) / file_name
-    fig.savefig(file_path, dpi=150)
+    fig.savefig(file_path, dpi=300)
     plt.close(fig)
     print(f"Saved samples to {file_path}")
 
