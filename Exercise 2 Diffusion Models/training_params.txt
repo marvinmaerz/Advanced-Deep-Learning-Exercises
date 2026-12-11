@@ -12,10 +12,7 @@ python ex02_main.py --schedule sigmoid --batch_size 128 --lr 0.0002 --timesteps 
 -> test:
 python ex02_main.py --eval_only --schedule cosine --batch_size 128 --lr 0.0002 --timesteps 100 --run_name t23_cosine_t100_lr2e-4
 python ex02_main.py --eval_only --schedule cosine --batch_size 128 --lr 0.0002 --timesteps 200 --run_name t23_cosine_t200_lr2e-4
-python ex02_main.py --eval_only --schedule sigmoid --batch_size 128 --lr 0.0002 --timesteps 100 --run_name t23_sigmoid_t100_lr2e-4 # TODO
-
-TODO run the models on test and save the results
-TODO look at cosine results, this looks really weird, might also explain the scheduler plots -> check the function!
+python ex02_main.py --eval_only --schedule sigmoid --batch_size 128 --lr 0.0002 --timesteps 100 --run_name t23_sigmoid_t100_lr2e-4 
 
 plots: python ex02_plot_betas.py -> saved under plot/...
 Schedulers:
