@@ -185,9 +185,9 @@ class Unet(nn.Module):
         dim_mults=(1, 2, 4, 8),
         channels=3,
         resnet_block_groups=4,
-        class_free_guidance=False,  # TODO: Incorporate in your code
-        p_uncond=None,
-        num_classes=None,
+        class_free_guidance=False,  # if True, the model is additionally conditioned on class labels
+        p_uncond=None,  # probability of replacing the class label with the null token during training (default: 0.1)
+        num_classes=None,  # number of classes, required for classifier-free guidance
     ):
         super().__init__()
 
@@ -213,15 +213,30 @@ class Unet(nn.Module):
             nn.Linear(time_dim, time_dim),
         )
 
-        # TODO: Implement a class embedder for the conditional part of the classifier-free guidance & define a default
-
+        # Task (2.4): Implement a class embedder for the conditional part of the classifier-free guidance & define a default
+        self.class_free_guidance = class_free_guidance
+        self.p_uncond = default(p_uncond, 0.1)  # probability of dropping the class label during training
+        self.num_classes = num_classes
+        classes_dim = None  # without classifier-free guidance, the blocks get no class embedding at all
+        if class_free_guidance:
+            assert exists(num_classes), "num_classes is required for classifier-free guidance"
+            classes_dim = dim * 4
+            self.classes_emb = nn.Embedding(num_classes, dim)  # one learned vector per class
+            self.null_classes_emb = nn.Parameter(torch.randn(dim))  # learned null token for the unconditional case
+            self.classes_mlp = nn.Sequential(  # analogous to time_mlp
+                nn.Linear(dim, classes_dim),
+                nn.GELU(),
+                nn.Linear(classes_dim, classes_dim),
+            )
 
         # layers
         self.downs = nn.ModuleList([])
         self.ups = nn.ModuleList([])
         num_resolutions = len(in_out)
 
-        # TODO: Adapt all blocks accordingly such that they can accommodate a class embedding as well
+        # Task (2.4): Adapt all blocks accordingly such that they can accommodate a class embedding as well
+        # all ResNet blocks are created via block_klass, so this adds the class embedding dimension to every block
+        block_klass = partial(block_klass, classes_emb_dim=classes_dim)
         for ind, (dim_in, dim_out) in enumerate(in_out):
             is_last = ind >= (num_resolutions - 1)
 
@@ -264,46 +279,77 @@ class Unet(nn.Module):
         self.final_res_block = block_klass(dim * 2, dim, time_emb_dim=time_dim)
         self.final_conv = nn.Conv2d(dim, self.out_dim, 1)
 
-    def forward(self, x, time):
+    def embed_classes(self, y, batch_size: int):
+        """
+        Computes the class embedding used as additional conditioning in every ResNet block.
+        Args:
+            y: Class labels, shape [B], or None for an unconditional prediction (null token for the whole batch)
+            batch_size: B
+        Returns:
+            Class embedding, shape [B, 4*dim], or None if the model was created without classifier-free guidance
+        """
+        if not self.class_free_guidance:
+            if exists(y):
+                raise ValueError("Class labels were given, but the model was created without classifier-free guidance")
+            return None
 
+        if y is None:
+            c = self.null_classes_emb.expand(batch_size, -1)  # [B, dim]
+        else:
+            c = self.classes_emb(y)  # [B, dim]
+            if self.training and self.p_uncond > 0:
+                # replace the class embedding of each sample with the null token with probability p_uncond
+                drop = torch.rand(batch_size, device=y.device) < self.p_uncond  # [B]
+                c = torch.where(drop[:, None], self.null_classes_emb, c)
+        return self.classes_mlp(c)
+
+    def forward(self, x, time, y=None):
+        """
+        Args:
+            x: Noisy images, shape [B, C, H, W]
+            time: Timesteps, shape [B]
+            y: ex2.4: Class labels, shape [B], or None for an unconditional prediction
+        Returns:
+            Predicted noise, shape [B, C, H, W]
+        """
         x = self.init_conv(x)
         r = x.clone()
 
         t = self.time_mlp(time)
 
-        # TODO: Implement the class conditioning. Keep in mind that
+        # Task (2.4): Implement the class conditioning. Keep in mind that
         #  - for each element in the batch, the class embedding is replaced with the null token with a certain probability during training
         #  - during testing, you need to have control over whether the conditioning is applied or not
         #  - analogously to the time embedding, the class embedding is provided in every ResNet block as additional conditioning
-
+        c = self.embed_classes(y, batch_size=x.shape[0])
 
         h = []
 
         for block1, block2, attn, downsample in self.downs:
-            x = block1(x, t)
+            x = block1(x, t, c)
             h.append(x)
 
-            x = block2(x, t)
+            x = block2(x, t, c)
             x = attn(x)
             h.append(x)
 
             x = downsample(x)
 
-        x = self.mid_block1(x, t)
+        x = self.mid_block1(x, t, c)
         x = self.mid_attn(x)
-        x = self.mid_block2(x, t)
+        x = self.mid_block2(x, t, c)
 
         for block1, block2, attn, upsample in self.ups:
             x = torch.cat((x, h.pop()), dim=1)
-            x = block1(x, t)
+            x = block1(x, t, c)
 
             x = torch.cat((x, h.pop()), dim=1)
-            x = block2(x, t)
+            x = block2(x, t, c)
             x = attn(x)
 
             x = upsample(x)
 
         x = torch.cat((x, r), dim=1)
 
-        x = self.final_res_block(x, t)
+        x = self.final_res_block(x, t, c)
         return self.final_conv(x)
