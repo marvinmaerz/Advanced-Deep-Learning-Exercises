@@ -23,7 +23,8 @@ import argparse
 BETA_START, BETA_END = 0.0001, 0.02
 
 
-def parse_args():
+def parse_args(argv=None):
+    """Parses argv, or the command line if argv is None (argv is used by ex02_sample.py)."""
     parser = argparse.ArgumentParser(description='Train a neural network to diffuse images')
     parser.add_argument('--batch_size', type=int, default=64, help='input batch size for training (default: 64)')
     parser.add_argument('--timesteps', type=int, default=100, help='number of timesteps for diffusion model (default: 100)')
@@ -46,7 +47,7 @@ def parse_args():
     # checkpoints
     parser.add_argument('--load_ckpt', type=str, default=None, help='path to a model checkpoint to start from')
     parser.add_argument('--sample_only', action='store_true', default=False, help='skip training and testing, only sample from --load_ckpt')
-    args = parser.parse_args()
+    args = parser.parse_args(argv)
     if args.sample_only and args.load_ckpt is None:
         parser.error("--sample_only requires --load_ckpt")
     return args
