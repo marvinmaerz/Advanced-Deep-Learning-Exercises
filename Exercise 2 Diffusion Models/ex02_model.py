@@ -210,11 +210,13 @@ class Unet(nn.Module):
         block_klass = partial(ResnetBlock, groups=resnet_block_groups)
 
         # time embeddings
-        time_dim = dim * 4          # 128 when image_size=32
+        time_dim = dim * 4                              # 128 when image_size=32
         self.class_free_guidance = class_free_guidance  # class-free guidance flag
         self.p_uncond = default(p_uncond, 0.1)          # conditional dropout probability for class-free guidance (default: 0.1)
         self.num_classes = num_classes                  # number of classes (e.g. 10 for CIFAR-10)
 
+        # Converts scalar timestep t into time_dim embedding (sin/cos encoding + MLP)
+        # so the shared-weight U-Net knows which noise level it is currently denoising
         self.time_mlp = nn.Sequential(
             SinusoidalPositionEmbeddings(dim),
             nn.Linear(dim, time_dim),

@@ -12,7 +12,8 @@ def linear_beta_schedule(beta_start, beta_end, timesteps):
 
 
 # TODO: Transform into task for students, s is small offset so noise, because derivate of 0 at t=o, making beta_0 too small
-def cosine_beta_schedule(timesteps, s=0.008):
+# note: beta controls how muich noise added and alpha is how much signal is kept; alpha = 1 - beta
+def cosine_beta_schedule(timesteps, s=0.008):       # s small offset, to prevent beta_0 being too close to 0
     """
     cosine schedule as proposed in https://arxiv.org/abs/2102.09672
     """
@@ -32,7 +33,7 @@ def cosine_beta_schedule(timesteps, s=0.008):
 
 
 
-def sigmoid_beta_schedule(beta_start, beta_end, timesteps, s_limit=6.0):   # add s_limit to control range of sigmoid function
+def sigmoid_beta_schedule(beta_start, beta_end, timesteps, s_limit=6.0):   # s_limit prevents fast saturation of sigmoid
     """
     sigmoidal beta schedule - following a sigmoid function
     """
@@ -68,9 +69,9 @@ class Diffusion:
 
         # define alphas and cumulative product
         # TODO
-        self.alphas = 1.0 - self.betas
-        self.alphas_cumprod = torch.cumprod(self.alphas, dim=0)
-        self.alphas_cumprod_prev= F.pad(self.alphas_cumprod[:-1], (1,0), value=1.0)  # is alpha_t-1 with padding 1.0 at index alpha_0-1
+        self.alphas = 1.0 - self.betas                                              # controls how much noise is kept in each step, 1 - beta_t
+        self.alphas_cumprod = torch.cumprod(self.alphas, dim=0)                     # cumulative product: x_1 x x_2 ... x_t
+        self.alphas_cumprod_prev= F.pad(self.alphas_cumprod[:-1], (1,0), value=1.0) # is alpha_t-1 with padding 1.0 at index alpha_0-1
 
         # calculations for diffusion q(x_t | x_{t-1}) and others
         # TODO
@@ -78,12 +79,13 @@ class Diffusion:
         self.sqrt_alphas_cumprod = torch.sqrt(self.alphas_cumprod)
         self.sqrt_alphas_cumprod_minus_one = torch.sqrt(1.0 - self.alphas_cumprod)
 
+
         # calculations for posterior q(x_{t-1} | x_t, x_0)
         # TODO
         # paper equation (8)
         self.sqrt_recip_alphas = torch.sqrt(1.0 / self.alphas)                              # 1 / sqrt(alphat_t)
         self.posterior_mean_coef_noise = self.betas / self.sqrt_alphas_cumprod_minus_one    # beta_t / sqrt(1-alpha_t)
-        self.sqrt_betas = torch.sqrt(self.betas)                                            # sqrt(beat_t)
+        self.sqrt_betas = torch.sqrt(self.betas)                                            # beta_t controls how much noise is added in each step, sqrt(beta_t) is the std of the noise added in each step
 
         # Added for cosine stability (clamped x_0 prediction -> posterior mean)
         self.posterior_mean_coef1 = (
@@ -96,17 +98,20 @@ class Diffusion:
             self.betas * (1.0 - self.alphas_cumprod_prev) / (1.0 - self.alphas_cumprod)
         )
 
+    # one denoising step x_t -> x_t-1
     @torch.no_grad()
     def p_sample(self, model, x, t, t_index, y=None, guidance_scale=0.0):
         # TODO (2.2): implement the reverse diffusion process of the model for (noisy) samples x and timesteps t. Note that x and t both have a batch dimension
 
         # extract() indexes each 1D schedule tensor by timestep t (shape: (batch_size,))
         # and reshapes the values to (batch_size, 1, 1, 1) so they broadcast across C, H, W of x
-        sqrt_alphas_cumprod_t = extract(self.sqrt_alphas_cumprod, t, x.shape)
-        sqrt_alphas_cumprod_minus_one_t = extract(
+        sqrt_alphas_cumprod_t = extract(self.sqrt_alphas_cumprod, t, x.shape)       # for equation 7 Ho. et. al.
+        sqrt_alphas_cumprod_minus_one_t = extract(                                  # for equation 7 Ho. et. al.
             self.sqrt_alphas_cumprod_minus_one, t, x.shape
         )
-        coef1 = extract(self.posterior_mean_coef1, t, x.shape)
+        # imporved denois. paper equation 11, (sqrt(cumprod_a_t-1)*beta_t/ (1-cumprod_a_t)) * x_0 -> weight given the prdicted clean image
+        coef1 = extract(self.posterior_mean_coef1, t, x.shape) 
+        # (sqrt(a_t)* (1-a_t-1)/(1-cumprod_a_t)) * x_t  -> weight given to keep current noise                    
         coef2 = extract(self.posterior_mean_coef2, t, x.shape)
 
         # 2.4 classifier free guidance
@@ -115,27 +120,28 @@ class Diffusion:
             eps_uncond = model(x, t)           # unconditional prediction
             predicted_noise = (1.0 + guidance_scale) * eps_cond - guidance_scale * eps_uncond # combination, exercise eq. (11) -> determines the 
         else:
-            predicted_noise = model(x, t, classes=y)
+            predicted_noise = model(x, t, classes=y)    # predict total cumulative noise added from t=0 to t
 
         # model(x, t) predicts the noise epsilon_theta(x_t, t) present in the noisy image x;
         # predicted_noise = model(x, t) - from old task before 2.4
 
-        # reconstruct x_0 (Ho et al. Eq. 15) and clamp to [-1, 1] to prevent blow-up when beta_t -> 0.999
-        x_start = (x - sqrt_alphas_cumprod_minus_one_t * predicted_noise) / sqrt_alphas_cumprod_t
-        x_start = x_start.clamp(-1.0, 1.0)
+        # reconstruct of image at x_0 and clamp to [-1, 1] to prevent blow-up when beta_t -> 0.999
+        # image - noise weight () * / singal weight (how much of original image is kept at t)
+        x_start = (x - sqrt_alphas_cumprod_minus_one_t * predicted_noise) / sqrt_alphas_cumprod_t  
+        x_start = x_start.clamp(-1.0, 1.0)       
 
         # Equation 7 / 11 in the paper: estimate the posterior mean of p_theta(x_{t-1} | x_t, x_0)
-        model_mean = coef1 * x_start + coef2 * x
+        model_mean = coef1 * x_start + coef2 * x        # weighted average of x_start and x (best deterministic guess for x_{t-1})
 
         # at t_index = 0 / final step, no additional noise is added
         if t_index == 0:
             return model_mean
 
-        # For t > 0, add scaled Gaussian noise z ~ N(0, I) with std sqrt(posterior_variance_t)
+        # For t > 0, add scaled Gaussian noise z ~ N(0, I) with std sqrt(posterior_variance_t) 
         posterior_std_t = torch.sqrt(extract(self.posterior_variance, t, x.shape))
         noise = torch.randn_like(x)    # randn_like matches shape of x
 
-        # TODO (2.2): The method should return the image at timestep t-1.
+        # TODO (2.2): The method returns the image at timestep t-1 with random noise added
         return model_mean + posterior_std_t * noise
 
     # Algorithm 2 (including returning all images)
@@ -167,16 +173,17 @@ class Diffusion:
         # TODO (2.2): Return the generated images
         return imgs
 
-    # forward diffusion (using the nice property)
+    # forward diffusion (using the nice property - closed-formulation)
     def q_sample(self, x_zero, t, noise=None):
         # TODO (2.2): Implement the forward diffusion process using the beta-schedule defined in the constructor; if noise is None, you will need to create a new noise vector, otherwise use the provided one.
         if noise is None:
-             noise = torch.randn_like(x_zero)  # create new noise vector if none is provided
+            noise = torch.randn_like(x_zero)  # create new noise vector if none is provided
 
         # implements formula (4) from exercise sheet 
         sqrt_alphas_cumprod_t = extract(self.sqrt_alphas_cumprod, t, x_zero.shape)
         sqrt_one_minus_alphas_cumprod_t = extract(self.sqrt_alphas_cumprod_minus_one, t, x_zero.shape)
 
+        # forward diffusion keeps total variance 1 with standard deviation of sqrt(1-alpha_bar_t)
         return sqrt_alphas_cumprod_t * x_zero + sqrt_one_minus_alphas_cumprod_t * noise   # sqrt(alpha_t) * x_0 + sqrt(1-alpha_t) * epsilon (noise)
 
     def p_losses(self, denoise_model, x_zero, t, noise=None, loss_type="l1", y=None):
