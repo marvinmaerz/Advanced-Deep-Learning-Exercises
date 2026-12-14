@@ -11,19 +11,23 @@ def linear_beta_schedule(beta_start, beta_end, timesteps):
     return torch.linspace(beta_start, beta_end, timesteps)
 
 
-# TODO: Transform into task for students, s is small offset so noise, because derivate of 0 at t=o, making beta_0 too small
 # note: beta controls how muich noise added and alpha is how much signal is kept; alpha = 1 - beta
 def cosine_beta_schedule(timesteps, s=0.008):       # s small offset, to prevent beta_0 being too close to 0
     """
     cosine schedule as proposed in https://arxiv.org/abs/2102.09672
+    Args:
+        timesteps: Number of diffusion steps T
+        s: Small offset preventing beta_t from being too small near t = 0
+    Returns:
+        Betas, shape [timesteps]
     """
-    # TODO (2.3): Implement cosine beta/variance schedule as discussed in the paper mentioned above
+    # Task (2.3): Implement cosine beta/variance schedule as discussed in the paper mentioned above
     # T + 1 boundary points from t = 0 to t = T
     steps = timesteps + 1
     x = torch.linspace(0, timesteps, steps)  # [0.0, 1.0, 2.0, ..., timesteps]
 
     # noise schduler from equation (17)
-    alphas_cumprod = torch.cos(((x / timesteps) + s) / (1 + s) * torch.pi * 0.5) ** 2
+    alphas_cumprod = torch.cos(((x / timesteps) + s) / (1 + s) * torch.pi * 0.5) ** 2   # f(t) in the paper
     
     # recover per-step betas via beta_t = 1 - (alpha_bar_t / alpha_bar_{t-1}) - under equation (17)
     alphas_cumprod = alphas_cumprod / alphas_cumprod[0]  # normalize so alpha_bar_0 = 1
@@ -32,16 +36,21 @@ def cosine_beta_schedule(timesteps, s=0.008):       # s small offset, to prevent
     return torch.clip(betas, 0.0001, 0.999)    # paper after euquation (17) - clip to prevent singularities near t = T where alpha_bar_t -> 0 
 
 
-
 def sigmoid_beta_schedule(beta_start, beta_end, timesteps, s_limit=6.0):   # s_limit prevents fast saturation of sigmoid
     """
-    sigmoidal beta schedule - following a sigmoid function
+    sigmoidal beta schedule - following a sigmoid function.
+    Eq. 10 of the exercise sheet
+    Args:
+        beta_start: Lower bound for beta, approached at the start of the diffusion
+        beta_end: Upper bound for beta, approached at the end of the diffusion
+        timesteps: Number of diffusion steps T
+        s_limit: Controlling shape of sigmoid function
+    Returns:
+        Betas, shape [timesteps]
     """
-    # TODO (2.3): Implement a sigmoidal beta schedule. Note: identify suitable limits of where you want to sample the sigmoid function.
+    # Task (2.3): Implement a sigmoidal beta schedule. Note: identify suitable limits of where you want to sample the sigmoid function.
     # Note that it saturates fairly fast for values -x << 0 << +x
-
     t = torch.arange(timesteps, dtype=torch.float32)        # rimesteps t = 0, 1, ..., T-1
-
     # exercise eq. (10): map t to [-s_limit, +s_limit) where sigmoid transitions smoothly without saturating early
     x = -s_limit + (2 * t / timesteps) * s_limit
     betas = beta_start + torch.sigmoid(x) * (beta_end - beta_start)
@@ -51,37 +60,36 @@ def sigmoid_beta_schedule(beta_start, beta_end, timesteps, s_limit=6.0):   # s_l
 
 class Diffusion:
 
-    # TODO (2.4): Adapt all methods in this class for the conditional case. You can use y=None to encode that you want to train the model fully unconditionally.
+    # Task (2.4): Adapt all methods in this class for the conditional case. You can use y=None to encode that you want to train the model fully unconditionally.
 
     def __init__(self, timesteps, get_noise_schedule, img_size, device="cuda"):
         """
         Takes the number of noising steps, a function for generating a noise schedule as well as the image size as input.
+
+        Args:
+            timesteps: Number of denoising steps
+            get_noise_schedule: Function that generates noise schedule
+            img_size: Image size for input
         """
         self.timesteps = timesteps
         self.img_size = img_size
         self.device = device
 
+        # Task (2.2): Compute the central values for the equation in the forward pass already here so you can quickly use them in the forward pass.
         # define beta schedule
-        self.betas = get_noise_schedule(self.timesteps)
+        self.betas = get_noise_schedule(self.timesteps) # shape [timesteps] => one beta for one timestep
 
-        # TODO (2.2): Compute the central values for the equation in the forward pass already here so you can quickly use them in the forward pass.
-        
-
-        # define alphas and cumulative product
-        # TODO
+        # define alphas and cumulative product (same shape as betas)
         self.alphas = 1.0 - self.betas                                              # controls how much noise is kept in each step, 1 - beta_t
         self.alphas_cumprod = torch.cumprod(self.alphas, dim=0)                     # cumulative product: x_1 x x_2 ... x_t
         self.alphas_cumprod_prev= F.pad(self.alphas_cumprod[:-1], (1,0), value=1.0) # is alpha_t-1 with padding 1.0 at index alpha_0-1
 
         # calculations for diffusion q(x_t | x_{t-1}) and others
-        # TODO
         # Calculations for forward diffusion x_t Eq. 2.2a)
         self.sqrt_alphas_cumprod = torch.sqrt(self.alphas_cumprod)
         self.sqrt_alphas_cumprod_minus_one = torch.sqrt(1.0 - self.alphas_cumprod)
 
-
         # calculations for posterior q(x_{t-1} | x_t, x_0)
-        # TODO
         # paper equation (8)
         self.sqrt_recip_alphas = torch.sqrt(1.0 / self.alphas)                              # 1 / sqrt(alphat_t)
         self.posterior_mean_coef_noise = self.betas / self.sqrt_alphas_cumprod_minus_one    # beta_t / sqrt(1-alpha_t)
