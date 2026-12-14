@@ -101,7 +101,22 @@ class Diffusion:
     # one denoising step x_t -> x_t-1
     @torch.no_grad()
     def p_sample(self, model, x, t, t_index, y=None, guidance_scale=0.0):
-        # TODO (2.2): implement the reverse diffusion process of the model for (noisy) samples x and timesteps t. Note that x and t both have a batch dimension
+        """
+        Algorithm 2 (Sampling), Line 4 (inside for loop body), or Equation 11 in the paper.
+        Performs one reverse / denoising step.
+        Computes x_t-1.
+        Args:
+            model: Noise prediction model used to subtract noise from noisy image
+            x: Images at timestep t, shape [B,C,H,W]
+            t: Timestep vector, shape [B]
+            t_index: Index to decide what noise (z in formula) should be
+            y: ex2.4: Class labels, shape [B], or None for unconditional sampling
+            guidance_scale: ex2.4: Guidance weight w of classifier-free guidance, only used if y is given (0: purely conditional)
+        Returns:
+            Images in same batch at timestep t-1, i.e. x_{t-1}
+        """
+        # Task (2.2): implement the reverse diffusion process of the model for (noisy) samples x and timesteps t. Note that x and t both have a batch dimension
+        # Task (2.2): The method returns the image at timestep t-1 with random noise added
 
         # extract() indexes each 1D schedule tensor by timestep t (shape: (batch_size,))
         # and reshapes the values to (batch_size, 1, 1, 1) so they broadcast across C, H, W of x
@@ -110,26 +125,23 @@ class Diffusion:
             self.sqrt_alphas_cumprod_minus_one, t, x.shape
         )
         # imporved denois. paper equation 11, (sqrt(cumprod_a_t-1)*beta_t/ (1-cumprod_a_t)) * x_0 -> weight given the prdicted clean image
-        coef1 = extract(self.posterior_mean_coef1, t, x.shape) 
-        # (sqrt(a_t)* (1-a_t-1)/(1-cumprod_a_t)) * x_t  -> weight given to keep current noise                    
+        coef1 = extract(self.posterior_mean_coef1, t, x.shape)
+        # (sqrt(a_t)* (1-a_t-1)/(1-cumprod_a_t)) * x_t  -> weight given to keep current noise
         coef2 = extract(self.posterior_mean_coef2, t, x.shape)
 
         # 2.4 classifier free guidance
-        if y is not None and guidance_scale > 0.0:
+        if y is not None and guidance_scale > 0.0:  # do classifier free guidance
             eps_cond = model(x, t, y)          # conditional prediction
             eps_uncond = model(x, t)           # unconditional prediction
-            predicted_noise = (1.0 + guidance_scale) * eps_cond - guidance_scale * eps_uncond # combination, exercise eq. (11) -> determines the 
-        else:
+            predicted_noise = (1.0 + guidance_scale) * eps_cond - guidance_scale * eps_uncond # combination, exercise eq. (11)
+        else:  # uncoditional prediction
+            # model(x, t) predicts the noise epsilon_theta(x_t, t) present in the noisy image x
             predicted_noise = model(x, t, classes=y)    # predict total cumulative noise added from t=0 to t
-
-        # model(x, t) predicts the noise epsilon_theta(x_t, t) present in the noisy image x;
-        # predicted_noise = model(x, t) - from old task before 2.4
 
         # reconstruct of image at x_0 and clamp to [-1, 1] to prevent blow-up when beta_t -> 0.999
         # image - noise weight () * / singal weight (how much of original image is kept at t)
-        x_start = (x - sqrt_alphas_cumprod_minus_one_t * predicted_noise) / sqrt_alphas_cumprod_t  
-        x_start = x_start.clamp(-1.0, 1.0)       
-
+        x_start = (x - sqrt_alphas_cumprod_minus_one_t * predicted_noise) / sqrt_alphas_cumprod_t
+        x_start = x_start.clamp(-1.0, 1.0)
         # Equation 7 / 11 in the paper: estimate the posterior mean of p_theta(x_{t-1} | x_t, x_0)
         model_mean = coef1 * x_start + coef2 * x        # weighted average of x_start and x (best deterministic guess for x_{t-1})
 
@@ -137,12 +149,12 @@ class Diffusion:
         if t_index == 0:
             return model_mean
 
-        # For t > 0, add scaled Gaussian noise z ~ N(0, I) with std sqrt(posterior_variance_t) 
+        # For t > 0, add scaled Gaussian noise z ~ N(0, I) with std sqrt(posterior_variance_t)
         posterior_std_t = torch.sqrt(extract(self.posterior_variance, t, x.shape))
         noise = torch.randn_like(x)    # randn_like matches shape of x
+        x_denoised = model_mean + posterior_std_t * noise
 
-        # TODO (2.2): The method returns the image at timestep t-1 with random noise added
-        return model_mean + posterior_std_t * noise
+        return x_denoised
 
     # Algorithm 2 (including returning all images)
     @torch.no_grad()
