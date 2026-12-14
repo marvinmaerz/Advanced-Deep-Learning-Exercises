@@ -147,30 +147,39 @@ class Diffusion:
     # Algorithm 2 (including returning all images)
     @torch.no_grad()
     def sample(self, model, image_size, batch_size=16, channels=3, y=None, guidance_scale=0.0):
-        if y is not None: 
-            y = y.to(self.device).long()    # long tensor because embedding requires 64bit 
+        """
+        Algorithm 2 (Sampling) of the paper.
+        Full sampling path from random noise to images.
+        Args:
+            model: Denoising prediction model
+            image_size: Describes rectangular [H,W] image size with H=W=image_size
+            batch_size: B, ignored if y is given (then B = len(y))
+            channels: C
+            y: ex2.4: Class label for each image to generate, shape [B], or None for unconditional sampling
+            guidance_scale: ex2.4: Guidance weight w of classifier-free guidance, only used if y is given
+        Returns:
+            Python list of generated images over timesteps, each list item has shape [B,C,H,W]. The last entry is the final image x_0.
+        """
+        # Task (2.2): Implement the full reverse diffusion loop from random noise to an image, iteratively ''reducing'' the noise in the generated image.
+        # Task (2.2): Return the generated images
+        if y is not None:
+            y = y.to(self.device).long()    # long tensor because embedding requires 64bit
             batch_size = y.shape[0]         # batch size is determined by the number of labels provided
-
-
-        # TODO (2.2): Implement the full reverse diffusion loop from random noise to an image, iteratively ''reducing'' the noise in the generated image.
         # start from random noise
         img = torch.randn(
             (batch_size, channels, image_size, image_size),     # fill this tupel shape with random numbers
             device=self.device
-            )
+        )
         imgs = []
-
-        for i in tqdm(                                      # iteratively denoise backwards from timestep T-1 down to 0, displaying a tqdm progress bar
-                    reversed(range(0, self.timesteps)),
-                    desc="sampling loop time step",
-                    total=self.timesteps,
-                    leave=False,
-                ):
-                    t = torch.full((batch_size,), i, device=self.device, dtype=torch.long)    # create a (batch_size,) tensor filled with the current timestep index i
-                    img = self.p_sample(model, img, t, i, y=y, guidance_scale=guidance_scale) # perform one reverse diffusion step (x_t -> x_{t-1}),  2.4 add CFG y & guidance
-                    imgs.append(img)                                                       
-
-        # TODO (2.2): Return the generated images
+        for i in tqdm(  # iteratively denoise backwards from timestep T-1 down to 0, displaying a tqdm progress bar
+            reversed(range(0, self.timesteps)),
+            desc="sampling loop time step",
+            total=self.timesteps,
+            leave=False,
+        ):
+            t = torch.full((batch_size,), i, device=self.device, dtype=torch.long)    # create a (batch_size,) tensor filled with the current timestep index i
+            img = self.p_sample(model, img, t, i, y=y, guidance_scale=guidance_scale) # perform one reverse diffusion step (x_t -> x_{t-1}),  2.4 add CFG y & guidance
+            imgs.append(img)
         return imgs
 
     # forward diffusion (using the nice property - closed-formulation)
