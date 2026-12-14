@@ -28,6 +28,7 @@ def parse_args():
     parser.add_argument('--log_interval', type=int, default=100, help='how many batches to wait before logging training status')
     parser.add_argument('--save_model', action='store_true', default=False, help='For Saving the current Model')
     parser.add_argument('--run_name', type=str, default="DDPM")
+    parser.add_argument('--results_dir', type=str, default="results", help='folder the results/<run_name> output is saved in (default: results)')
     parser.add_argument('--dry_run', action='store_true', default=False, help='quickly check a single pass')
     parser.add_argument('--schedule', type=str, default='linear', choices=['linear', 'cosine', 'sigmoid'])                                  # add scheduler type argument
     parser.add_argument('--eval_only', action='store_true', default=False, help='skip training and evaluate saved checkpoint on test set')  # add eval_only argument
@@ -235,7 +236,7 @@ def run(args):
     testloader = DataLoader(testset, batch_size=int(batch_size/2), shuffle=True, pin_memory=pin_memory)
 
 
-    save_path = os.path.join("results", args.run_name)  # TODO: Adapt to your needs
+    save_path = os.path.join(args.results_dir, args.run_name)  # TODO: Adapt to your needs
     ckpt_dir = os.path.join("models", args.run_name)
     best_ckpt_path = os.path.join(ckpt_dir, "best.pt")
     final_ckpt_path = os.path.join(ckpt_dir, "ckpt.pt")
