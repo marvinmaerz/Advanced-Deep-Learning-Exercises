@@ -1,0 +1,13 @@
+run_name: t23_sigmoid_t100_lr2e-4
+schedule: sigmoid
+timesteps: 100
+batch_size: 128
+lr: 0.0002
+checkpoint: models/t23_sigmoid_t100_lr2e-4/best.pt
+test_mean_l2_loss: 0.095641
+per_timestep_l2_loss:
+  t=0: 0.370339
+  t=25: 0.087180
+  t=50: 0.019742
+  t=75: 0.000829
+  t=99: 0.000117
