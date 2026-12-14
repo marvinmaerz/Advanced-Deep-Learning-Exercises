@@ -184,16 +184,24 @@ class Diffusion:
 
     # forward diffusion (using the nice property - closed-formulation)
     def q_sample(self, x_zero, t, noise=None):
-        # TODO (2.2): Implement the forward diffusion process using the beta-schedule defined in the constructor; if noise is None, you will need to create a new noise vector, otherwise use the provided one.
+        """
+        Forward diffusion from x_0 to x_t, i.e. sampling from the q distribution (using the nice property).
+        Args:
+            x_zero: Image at timestep 0, shape [B, C, H, W]
+            t: Number of timesteps to add noise for each image in the batch, shape [B]
+            noise: Noise to use for diffusion
+        Returns:
+            Noised images x_t at timestep t, shape [B, C, H,W]
+        """
+        # Task (2.2): Implement the forward diffusion process using the beta-schedule defined in the constructor; if noise is None, you will need to create a new noise vector, otherwise use the provided one.
         if noise is None:
             noise = torch.randn_like(x_zero)  # create new noise vector if none is provided
-
         # implements formula (4) from exercise sheet 
         sqrt_alphas_cumprod_t = extract(self.sqrt_alphas_cumprod, t, x_zero.shape)
         sqrt_one_minus_alphas_cumprod_t = extract(self.sqrt_alphas_cumprod_minus_one, t, x_zero.shape)
-
         # forward diffusion keeps total variance 1 with standard deviation of sqrt(1-alpha_bar_t)
-        return sqrt_alphas_cumprod_t * x_zero + sqrt_one_minus_alphas_cumprod_t * noise   # sqrt(alpha_t) * x_0 + sqrt(1-alpha_t) * epsilon (noise)
+        x_t = sqrt_alphas_cumprod_t * x_zero + sqrt_one_minus_alphas_cumprod_t * noise   # sqrt(alpha_t) * x_0 + sqrt(1-alpha_t) * epsilon (noise)
+        return x_t
 
     def p_losses(self, denoise_model, x_zero, t, noise=None, loss_type="l1", y=None):
         # TODO (2.2): compute the input to the network using the forward diffusion process and predict the noise using the model; if noise is None, you will need to create a new noise vector, otherwise use the provided one.
