@@ -4,10 +4,10 @@ timesteps: 100
 batch_size: 128
 lr: 0.0002
 checkpoint: models\t22_linear_t100_lr2e-4\best.pt
-test_mean_l2_loss: 0.171099
+test_mean_l2_loss: 0.092258
 per_timestep_l2_loss:
-  t=0: 0.633286
-  t=25: 0.104803
-  t=50: 0.056958
-  t=75: 0.036160
-  t=99: 0.024288
+  t=0: 0.420832
+  t=25: 0.032718
+  t=50: 0.007081
+  t=75: 0.000557
+  t=99: 0.000102
