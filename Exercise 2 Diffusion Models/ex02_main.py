@@ -189,12 +189,19 @@ def run(args):
     optimizer = AdamW(model.parameters(), lr=args.lr)
 
     # conditional beta schedule selection based on command-line argument
+    # The beta range [0.0001, 0.02] of Ho et al. is meant for T = 1000. Scale it by 1000/T (as in the code of
+    # Nichol & Dhariwal), so the total noise sum(beta) and thus alpha_bar_T ~ 0 (pure noise at t = T, where sampling
+    # starts) do not depend on the number of timesteps. The cosine schedule is defined via t/T and needs no scaling.
+    scale = 1000 / timesteps
+    beta_start, beta_end = scale * 0.0001, scale * 0.02
+    if args.schedule in ("linear", "sigmoid") and beta_end >= 1:
+        raise ValueError(f"Too few timesteps ({timesteps}) for the {args.schedule} schedule: scaled beta_end = {beta_end:.3f} >= 1")
     if args.schedule == "linear":
-        my_scheduler = lambda x: linear_beta_schedule(0.0001, 0.02, x)
+        my_scheduler = lambda x: linear_beta_schedule(beta_start, beta_end, x)
     elif args.schedule == "cosine":
         my_scheduler = lambda x: cosine_beta_schedule(x)
     elif args.schedule == "sigmoid":
-        my_scheduler = lambda x: sigmoid_beta_schedule(0.0001, 0.02, x)
+        my_scheduler = lambda x: sigmoid_beta_schedule(beta_start, beta_end, x)
     else:
         raise ValueError(f"Unknown schedule type: {args.schedule}")
     
