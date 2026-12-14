@@ -216,20 +216,33 @@ class Diffusion:
         return x_t
 
     def p_losses(self, denoise_model, x_zero, t, noise=None, loss_type="l1", y=None):
-        # TODO (2.2): compute the input to the network using the forward diffusion process and predict the noise using the model; if noise is None, you will need to create a new noise vector, otherwise use the provided one.
+        """
+        Algorithm 1 (Training) of the paper.
+        Computes the loss on predicted noise using the denoise_model.
+        Args:
+            denoise_model: Model that predicts noise from given image
+            x_zero: Image containing no noise, shape [B,C,H,W]
+            t: Number of timesteps to add noise for each image in the batch, shape [B]
+            noise: Noise to add for diffusion
+            loss_type: Allowed: "l1" or "l2"
+            y: ex2.4: Class labels, shape [B], or None to train fully unconditionally
+        Returns:
+            Scalar loss tensor
+        """
+        # Task (2.2): compute the input to the network using the forward diffusion process and predict the noise using the model; if noise is None, you will need to create a new noise vector, otherwise use the provided one.
         if noise is None:
             noise = torch.randn_like(x_zero)  # create new noise vector if none is provided
 
-        # create noisy input sample x_t using forward diffusion process q(x_t | x_0) - fixed math
-        x_noisy = self.q_sample(x_zero=x_zero, t=t, noise=noise)
-
+        # create noisy input sample x_t using forward diffusion process q(x_t | x_0)
+        x_t = self.q_sample(x_zero=x_zero, t=t, noise=noise)
         # predict added noise epsilon_theta(x_t, t) using denoising model
-        predicted_noise = denoise_model(x_noisy, t, classes=y)         # predict noise added from t=0 to t
+        predicted_noise = denoise_model(x_t, t, classes=y)         # predict noise added from t=0 to t
+
         if loss_type == 'l1':
-            # TODO (2.2): implement an L1 loss for this task
+            # Task (2.2): implement an L1 loss for this task
             loss = F.l1_loss(noise, predicted_noise)
         elif loss_type == 'l2':
-            # TODO (2.2): implement an L2 loss for this task
+            # Task (2.2): implement an L2 loss for this task
             loss = F.mse_loss(noise, predicted_noise)
         else:
             raise NotImplementedError()
